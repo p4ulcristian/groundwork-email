@@ -24,7 +24,7 @@
   ;; Postmark's server token and the webhooks' token, secrets that print as their names
   io.github.p4ulcristian/groundwork-settings     {:git/tag "v0.1.4" :git/sha "f235cc4"}
   ;; the settings, options and emails, checked before anything is queued
-  metosin/malli                  {:mvn/version "0.20.3"}}
+  metosin/malli                  {:mvn/version "0.20.4"}}
 
  :aliases
  {;; the tests:  clojure -X:test  (the Postgres ones need EMAIL_TEST_PORT, see README.md)
