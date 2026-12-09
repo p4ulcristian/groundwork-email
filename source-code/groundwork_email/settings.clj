@@ -66,6 +66,13 @@
   [:re {:error/message "should be an https:// address without spaces, commas, quotes or angle brackets, or nil"}
    #"^https://[^\s<>,\"]+$"])
 
+(def message-id-shape
+  "One RFC 5322 Message-ID as a header carries it, angle brackets and all:
+   \"<a1b2@mail.example>\". No space, comma or inner angle bracket, which
+   would break the header it goes in."
+  [:re {:error/message "should be a Message-ID in angle brackets, \"<id@domain>\", without spaces or commas"}
+   #"^<[^\s<>,\"]+@[^\s<>,\"]+>$"])
+
 (defn- has-html-or-text? [{:keys [html text]}]
   (or (some? html) (some? text)))
 
@@ -85,8 +92,13 @@
    address, or nil for none. With one, the email carries RFC 8058's two
    headers, List-Unsubscribe: <url> and List-Unsubscribe-Post:
    List-Unsubscribe=One-Click: a mail program shows an unsubscribe button
-   that posts List-Unsubscribe=One-Click to the address. No other header
-   can be set."
+   that posts List-Unsubscribe=One-Click to the address.
+   :thread: the Message-IDs of the mails this one answers, oldest first
+   (\"<id@domain>\" each, 1 to 50), or nil for an email that answers none.
+   With them, the email carries RFC 5322's two reply headers, In-Reply-To:
+   <the last> and References: <all of them>: the reader's mail program
+   shows it in the conversation it answers, and her reply's References
+   carry them on. No other header can be set."
   [:and
    [:map {:closed true}
     [:key [:string {:min 1 :max 300}]]
@@ -103,7 +115,8 @@
                             [:content-type [:string {:min 1}]]
                             [:bytes bytes?]]]]
     [:stream [:string {:min 1}]]
-    [:unsubscribe-url [:maybe unsubscribe-url-shape]]]
+    [:unsubscribe-url [:maybe unsubscribe-url-shape]]
+    [:thread [:maybe [:vector {:min 1 :max 50} message-id-shape]]]]
    [:fn {:error/message "should have :html or :text, or both"} has-html-or-text?]])
 
 (def webhook-settings-shape

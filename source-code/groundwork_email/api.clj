@@ -111,8 +111,9 @@
 (def ^:private params-shape
   "The email as its background job keeps it: the tag as text, the
    metadata as name-value pairs, the attachments' bytes as base64. The
-   unsubscribe address is optional here, and only here: a job queued by
-   v0.1 has none, and is sent without the headers."
+   unsubscribe address and the thread are optional here, and only here: a
+   job queued by v0.1 has no unsubscribe address, one queued before v0.3
+   no thread, and each is sent without those headers."
   [:map {:closed true}
    [:email/key :string]
    [:email/tag :string]
@@ -125,7 +126,8 @@
    [:email/metadata [:vector [:map {:closed true} [:name :string] [:value :string]]]]
    [:email/attachments [:vector [:map {:closed true} [:name :string] [:content-type :string] [:content-base64 :string]]]]
    [:email/stream :string]
-   [:email/unsubscribe-url {:optional true} [:maybe :string]]])
+   [:email/unsubscribe-url {:optional true} [:maybe :string]]
+   [:email/thread {:optional true} [:maybe [:vector :string]]]])
 
 ;; -----------------------------------------------------------------------------
 ;; The mailer
@@ -157,7 +159,7 @@
 (defn- encode-base64 [^bytes bs]
   (.encodeToString (Base64/getEncoder) bs))
 
-(defn- turn-email-into-params [{:keys [key tag to from reply-to subject html text metadata attachments stream unsubscribe-url]}]
+(defn- turn-email-into-params [{:keys [key tag to from reply-to subject html text metadata attachments stream unsubscribe-url thread]}]
   {:email/key         key
    :email/tag         (subs (str tag) 1)
    :email/to          to
@@ -171,16 +173,17 @@
                               {:name name :content-type content-type :content-base64 (encode-base64 bytes)})
                             attachments)
    :email/stream      stream
-   :email/unsubscribe-url unsubscribe-url})
+   :email/unsubscribe-url unsubscribe-url
+   :email/thread      thread})
 
 (defn- find-tag [tags tag-text]
   (some #(when (= tag-text (subs (str %) 1)) %) tags))
 
 (defn- turn-params-into-email [tags params]
-  (let [{:email/keys [key tag to from reply-to subject html text metadata attachments stream unsubscribe-url]} params]
+  (let [{:email/keys [key tag to from reply-to subject html text metadata attachments stream unsubscribe-url thread]} params]
     {:key key :tag (find-tag tags tag) :to to :from from :reply-to reply-to :subject subject :html html :text text
      :metadata (into {} (map (juxt :name :value)) metadata) :attachments attachments :stream stream
-     :unsubscribe-url unsubscribe-url}))
+     :unsubscribe-url unsubscribe-url :thread thread}))
 
 (defn- send-email-of-job!
   "The background job's run: holds the email's row, sends it unless it is

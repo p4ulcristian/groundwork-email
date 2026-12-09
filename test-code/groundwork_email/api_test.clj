@@ -67,7 +67,8 @@
    :metadata    {"order-id" (str order-id)}
    :attachments [{:name "invoice.pdf" :content-type "application/pdf" :bytes (.getBytes "%PDF-1.7")}]
    :stream      "outbound"
-   :unsubscribe-url nil})
+   :unsubscribe-url nil
+   :thread      nil})
 
 (def ^:private unsubscribe-url "https://shop.example/unsubscribe/7f3a?list=orders")
 
@@ -106,6 +107,21 @@
            (:errors (ex-data (try (email/queue-email! box nil (dissoc (make-email 7) :unsubscribe-url))
                                   (catch Exception e e)))))
         "an email says it has no unsubscribe address")
+    (is (= {:thread ["missing required key"]}
+           (:errors (ex-data (try (email/queue-email! box nil (dissoc (make-email 7) :thread))
+                                  (catch Exception e e)))))
+        "an email says it answers no mail")
+    (is (= {:thread [["should be a Message-ID in angle brackets, \"<id@domain>\", without spaces or commas"]
+                     nil
+                     ["should be a Message-ID in angle brackets, \"<id@domain>\", without spaces or commas"]]}
+           (:errors (ex-data (try (email/queue-email! box nil (assoc (make-email 7) :thread ["a1@mail.example" "<ok@mail.example>"
+                                                                                               "<q7@mtasv.net>\r\nBcc: x@y.example"]))
+                                  (catch Exception e e)))))
+        "a Message-ID without its brackets, and one that would break out of its header")
+    (is (= {:thread ["should have at least 1 elements"]}
+           (:errors (ex-data (try (email/queue-email! box nil (assoc (make-email 7) :thread []))
+                                  (catch Exception e e)))))
+        "no thread is nil, not []")
     (is (= {:unsubscribe-url ["should be an https:// address without spaces, commas, quotes or angle brackets, or nil"]
             :headers ["disallowed key"]}
            (:errors (ex-data (try (email/queue-email! box nil (assoc (make-email 7) :unsubscribe-url "http://shop.example/u"
@@ -221,7 +237,7 @@
    :log          (fn [_ _ _])})
 
 (defn- declare-tables [emails-table]
-  {:tables (conj background-jobs/background-jobs-tables emails-table) :extensions [] :functions [] :views []})
+  {:tables (conj background-jobs/background-jobs-tables emails-table) :extensions [] :provider-extensions [] :functions [] :views []})
 
 (defn- drop-schemas! [pool]
   (postgres/run-statement! pool (postgres/make-query-from-sql-text "drop" "DROP SCHEMA IF EXISTS groundwork_email CASCADE; DROP SCHEMA IF EXISTS groundwork_background_jobs CASCADE; DROP SCHEMA IF EXISTS groundwork_postgres CASCADE") {}))
@@ -394,7 +410,8 @@
                 box     (email/make-mailer (make-settings (postmark-provider (:url fake))) {:log log :meter m :shaper shaper :system-actor :email})
                 workers (start-workers! pool box m)]
             (try
-              (is (= :queued (queue-in-transaction! pool box (assoc (make-email 3) :unsubscribe-url unsubscribe-url) true)))
+              (is (= :queued (queue-in-transaction! pool box (assoc (make-email 3) :unsubscribe-url unsubscribe-url
+                                                                     :thread ["<a1@partner.example>" "<pm-2@mtasv.net>"]) true)))
               (wait-until #(= "sent" (:email/state (email/find-email pool "order-confirmation/3"))))
               (Thread/sleep 300)
               (let [received @(:received fake)
@@ -408,9 +425,11 @@
                         "Attachments" [{"Name" "invoice.pdf" "ContentType" "application/pdf"
                                         "Content" (.encodeToString (Base64/getEncoder) (.getBytes "%PDF-1.7"))}]
                         "Headers" [{"Name" "List-Unsubscribe" "Value" (str "<" unsubscribe-url ">")}
-                                   {"Name" "List-Unsubscribe-Post" "Value" "List-Unsubscribe=One-Click"}]}
+                                   {"Name" "List-Unsubscribe-Post" "Value" "List-Unsubscribe=One-Click"}
+                                   {"Name" "In-Reply-To" "Value" "<pm-2@mtasv.net>"}
+                                   {"Name" "References" "Value" "<a1@partner.example> <pm-2@mtasv.net>"}]}
                        body)
-                    "the unsubscribe address as RFC 8058's two headers, the only headers sent"))
+                    "the unsubscribe address as RFC 8058's two headers, the thread as RFC 5322's two, the only headers sent"))
               (is (= "pm-3" (:email/message-id (email/find-email pool "order-confirmation/3"))))
               (is (= 1.0 (get (read-counters m "groundwork_email_email_sends_failed_total") "groundwork_email_email_sends_failed_total{tag=\"orders/confirmation\"}")))
 
@@ -422,7 +441,7 @@
                 (is (= #:email{:state "gave-up" :gave-up-reason "Invalid email request (300)" :message-id nil :sent-at nil}
                        (select-keys (email/find-email pool "order-confirmation/4") [:email/state :email/gave-up-reason :email/message-id :email/sent-at]))
                     "Postmark's name of the code, never its message, which names the address")
-                (is (not (contains? (:body (nth @(:received fake) 2)) "Headers")) "no unsubscribe address, no header")
+                (is (not (contains? (:body (nth @(:received fake) 2)) "Headers")) "no unsubscribe address and no thread, no header")
                 (reset! answers [[422 "{\"ErrorCode\":406,\"Message\":\"You tried to send to recipient(s) that have been marked as inactive. Found inactive addresses: anna@shop.example.\"}"]])
                 (is (= :queued (queue-in-transaction! pool box (make-email 8) true)))
                 (wait-until #(= "gave-up" (:email/state (email/find-email pool "order-confirmation/8"))))
@@ -482,12 +501,18 @@
                                                {"MessageID" "in-1" "From" "bob@example.com" "FromFull" {"Email" "Bob@Example.com" "Name" "Bob"}
                                                 "OriginalRecipient" "Quotes@in.shop.example" "ToFull" [{"Email" "quotes@in.shop.example"}]
                                                 "Subject" "A gate" "TextBody" "Please quote." "HtmlBody" ""
+                                                "Headers" [{"Name" "Message-ID" "Value" "<a2@example.com>"}
+                                                           {"Name" "in-reply-to" "Value" "<pm-2@mtasv.net>"}
+                                                           {"Name" "References" "Value" "<a1@example.com>\r\n <pm-2@mtasv.net> (our quote)"}]
                                                 "Attachments" [{"Name" "gate.jpg" "ContentType" "image/jpeg"
                                                                 "Content" (.encodeToString (Base64/getEncoder) (.getBytes "jpeg"))}]})))))
                     (let [[email] @events]
                       (is (= {:message-id "in-1" :mailbox "quotes" :from {:address "bob@example.com" :name "Bob"}
+                              :rfc-message-id "<a2@example.com>" :in-reply-to "<pm-2@mtasv.net>"
+                              :references ["<a1@example.com>" "<pm-2@mtasv.net>"]
                               :to ["quotes@in.shop.example"] :subject "A gate" :text "Please quote." :html nil :stripped-reply nil}
-                             (dissoc email :attachments)))
+                             (dissoc email :attachments))
+                          "the reply headers as Message-IDs, any case of the header's name, folding and comments left out")
                       (is (= [["gate.jpg" "image/jpeg" "jpeg"]]
                              (mapv (juxt :name :content-type #(String. ^bytes (:bytes %))) (:attachments email)))))
                     (is (= 200 (:status (post routes "/email/inbound" token
@@ -499,7 +524,9 @@
                                                {"MessageID" "in-3" "From" "dee@example.com" "OriginalRecipient" "quotes@elsewhere.example"
                                                 "ToFull" [{"Email" "quotes@elsewhere.example"}] "Subject" "Lost" "TextBody" "Hi."})))))
                     (is (= [["in-1" "quotes"] ["in-2" "shop-7-quotes"] ["in-3" nil]] (mapv (juxt :message-id :mailbox) @events))
-                        "a mailbox no map names, and one off the domain, nil: each handed on"))
+                        "a mailbox no map names, and one off the domain, nil: each handed on")
+                    (is (= [nil nil []] ((juxt :rfc-message-id :in-reply-to :references) (second @events)))
+                        "a mail without the headers: nil, nil, []"))
 
                   (is (= {"groundwork_email_webhook_events_total{outcome=\"handled\",webhook=\"delivery\"}"     1.0
                           "groundwork_email_webhook_events_total{outcome=\"failed\",webhook=\"delivery\"}"      1.0

@@ -67,7 +67,8 @@ namespace, `groundwork-email.api`.
                        :metadata    {"order-id" (str order-id)}            ; back on its bounces
                        :attachments [{:name "invoice.pdf" :content-type "application/pdf" :bytes invoice-bytes}]
                        :stream      "outbound"
-                       :unsubscribe-url nil})                              ; or "https://…": RFC 8058's two headers
+                       :unsubscribe-url nil                                ; or "https://…": RFC 8058's two headers
+                       :thread      nil})                                  ; or ["<id@domain>" …]: the mails it answers, In-Reply-To and References
 ;=> :queued
 
 (email/find-email pool (str "order-confirmation/" order-id))
@@ -109,9 +110,15 @@ again, it sends ([why](decisions/2026-10-26-a-send-that-gives-up-has-its-own-sta
 An email's `:unsubscribe-url`, an `https://` address or nil, is sent as
 RFC 8058's two headers, `List-Unsubscribe: <url>` and
 `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (Postmark's `Headers`);
-the log provider writes `:unsubscribe-url? true` in its place. No other
-header can be set
-([why](decisions/2026-10-26-an-email-has-an-unsubscribe-url.md)).
+the log provider writes `:unsubscribe-url? true` in its place
+([why](decisions/2026-10-26-an-email-has-an-unsubscribe-url.md)). Its
+`:thread`, the Message-IDs of the mails it answers (oldest first) or nil,
+is sent as RFC 5322's `In-Reply-To: <the last>` and `References: <all>`.
+An inbound email carries the same three the other way: `:rfc-message-id`
+(the mail's own header; `:message-id` is Postmark's), `:in-reply-to` and
+`:references`, so the app can put a reply on the conversation it answers.
+No other header can be set
+([why](decisions/2026-12-09-an-email-carries-its-thread-and-inbound-mail-its-reply-headers.md)).
 
 The two tokens are groundwork-settings's secrets: written out as text, they are refused,
 and each is revealed only where it is used, Postmark's in its header, the

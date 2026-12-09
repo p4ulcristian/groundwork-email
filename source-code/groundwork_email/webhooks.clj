@@ -30,7 +30,10 @@
    email, every one handed to the app's one inbound function, which routes
    it by its :mailbox:
 
-     {:message-id  \"…\"
+     {:message-id  \"…\"                       ; the provider's (Postmark's MessageID), not the mail's header
+      :rfc-message-id \"<a1@mail.example>\"    ; the mail's own Message-ID header, nil when missing
+      :in-reply-to \"<q7@mtasv.net>\"          ; the Message-ID it answers (In-Reply-To), nil for none
+      :references  [\"<a1@…>\" \"<q7@…>\"]        ; the thread it is part of (References), oldest first, [] for none
       :mailbox     \"quotes\"                 ; before @ of the recipient on :inbound-domain, lower case;
                                             ; else Postmark's MailboxHash (inbound+quotes@…); else nil
       :from        {:address \"bob@example.com\" :name \"Bob\"}
@@ -123,11 +126,31 @@
   (try (.decode (Base64/getMimeDecoder) ^String text)
        (catch IllegalArgumentException _ nil)))
 
+(defn- find-header
+  "The value of the inbound post's header `header-name` (any case), the
+   first when it is there twice; nil when it isn't."
+  [payload header-name]
+  (some (fn [{:keys [Name Value]}]
+          (when (and (string? Name) (= (str/lower-case header-name) (str/lower-case (str/trim Name))))
+            (turn-text-into-blank-nil Value)))
+        (:Headers payload)))
+
+(defn- find-message-ids
+  "Every \"<id@domain>\" in a header's value, in order, as written; [] for
+   none. Comments, quotes and anything between the ids are left out."
+  [value]
+  (if (string? value)
+    (vec (re-seq #"<[^\s<>,\"]+@[^\s<>,\"]+>" value))
+    []))
+
 (defn normalize-inbound-email
   "A Postmark inbound post as an inbound email."
   [inbound-domain payload]
   (let [recipients (concat [(:OriginalRecipient payload)] (map :Email (:ToFull payload)) (map :Email (:CcFull payload)))]
     {:message-id     (turn-text-into-blank-nil (:MessageID payload))
+     :rfc-message-id (first (find-message-ids (find-header payload "Message-ID")))
+     :in-reply-to    (last (find-message-ids (find-header payload "In-Reply-To")))
+     :references     (find-message-ids (find-header payload "References"))
      :mailbox        (or (some #(find-local-part-on-domain inbound-domain %) recipients)
                          (some-> (turn-text-into-blank-nil (:MailboxHash payload)) str/lower-case))
      :from           {:address (some-> (or (get-in payload [:FromFull :Email]) (:From payload)) str/trim str/lower-case)
