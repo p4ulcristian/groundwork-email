@@ -3,7 +3,7 @@
    Each takes the provider's settings, the email as its background job
    keeps it ({:key :tag :to :from :reply-to :subject :html :text :metadata
    :attachments [{:name :content-type :content-base64}] :stream
-   :unsubscribe-url}) and {:log :shaper}, and returns what became of it:
+   :unsubscribe-url :thread}) and {:log :shaper}, and returns what became of it:
    {:message-id \"…\" :gave-up-reason nil :provider-message nil}, sent, or
    {:message-id nil :gave-up-reason \"Inactive recipient (406)\"
    :provider-message \"…\"}, the email itself refused, which no later
@@ -40,21 +40,33 @@
    List-Unsubscribe=One-Click."
   "List-Unsubscribe=One-Click")
 
-(defn- make-postmark-body [{:keys [to from reply-to subject html text tag metadata attachments stream unsubscribe-url]}]
-  (cond-> {"From"          from
-           "To"            (str/join ", " to)
-           "Subject"       subject
-           "Tag"           (turn-tag-into-text tag)
-           "Metadata"      metadata
-           "MessageStream" stream}
-    html               (assoc "HtmlBody" html)
-    text               (assoc "TextBody" text)
-    reply-to           (assoc "ReplyTo" reply-to)
-    (seq attachments)  (assoc "Attachments" (mapv (fn [{:keys [name content-type content-base64]}]
-                                                    {"Name" name "ContentType" content-type "Content" content-base64})
-                                                  attachments))
-    unsubscribe-url    (assoc "Headers" [{"Name" "List-Unsubscribe" "Value" (str "<" unsubscribe-url ">")}
-                                         {"Name" "List-Unsubscribe-Post" "Value" one-click-unsubscribe}])))
+(defn- make-headers
+  "The headers groundwork-email writes itself, none else: RFC 8058's
+   unsubscribe pair for an unsubscribe address, RFC 5322's reply pair for a
+   thread (In-Reply-To the last Message-ID it answers, References all of
+   them, oldest first)."
+  [{:keys [unsubscribe-url thread]}]
+  (cond-> []
+    unsubscribe-url (conj {"Name" "List-Unsubscribe" "Value" (str "<" unsubscribe-url ">")}
+                          {"Name" "List-Unsubscribe-Post" "Value" one-click-unsubscribe})
+    (seq thread)    (conj {"Name" "In-Reply-To" "Value" (last thread)}
+                          {"Name" "References" "Value" (str/join " " thread)})))
+
+(defn- make-postmark-body [{:keys [to from reply-to subject html text tag metadata attachments stream] :as email}]
+  (let [headers (make-headers email)]
+    (cond-> {"From"          from
+             "To"            (str/join ", " to)
+             "Subject"       subject
+             "Tag"           (turn-tag-into-text tag)
+             "Metadata"      metadata
+             "MessageStream" stream}
+      html               (assoc "HtmlBody" html)
+      text               (assoc "TextBody" text)
+      reply-to           (assoc "ReplyTo" reply-to)
+      (seq attachments)  (assoc "Attachments" (mapv (fn [{:keys [name content-type content-base64]}]
+                                                      {"Name" name "ContentType" content-type "Content" content-base64})
+                                                    attachments))
+      (seq headers)      (assoc "Headers" headers))))
 
 (defn- post-to-postmark
   "Postmark's answer: [status data-or-nil]."
@@ -88,13 +100,14 @@
 ;; -----------------------------------------------------------------------------
 ;; The log
 
-(defn- send-to-log [{:keys [level]} {:keys [attachments unsubscribe-url] :as email} {:keys [log]}]
+(defn- send-to-log [{:keys [level]} {:keys [attachments unsubscribe-url thread] :as email} {:keys [log]}]
   (let [message-id (str "logged-" (random-uuid))]
     (log level :groundwork-email/logged-not-sent
          (-> email
-             (dissoc :attachments :unsubscribe-url)
+             (dissoc :attachments :unsubscribe-url :thread)
              (assoc :message-id message-id
                     :unsubscribe-url? (some? unsubscribe-url)
+                    :thread-length (count thread)
                     :attachments (mapv (fn [{:keys [name content-type content-base64]}]
                                          {:name name :content-type content-type :base64-length (count content-base64)})
                                        attachments))))

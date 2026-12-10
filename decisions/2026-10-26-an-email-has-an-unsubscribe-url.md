@@ -1,5 +1,7 @@
 # An email has an unsubscribe URL
 
+> Changed in part by [An email carries its thread, and an inbound email its reply headers](2026-12-09-an-email-carries-its-thread-and-inbound-mail-its-reply-headers.md): one more header groundwork-email writes itself.
+
 > The user's decision, 2026-10-26, from Iron Rainbow's port onto groundwork-3. Since v0.2.0. Changes in part [The app writes the email; postbox takes it whole](2026-10-23-the-app-writes-the-email.md): one more key of `email-shape`.
 
 **What was wrong:** `email-shape` is a closed map without headers. An email a reader can stop (Iron Rainbow's reminders and shop notifications) needs RFC 8058's one-click unsubscribe, which Gmail and Yahoo require of a sender of more than 5,000 emails a day, and the library had no way to send it.
